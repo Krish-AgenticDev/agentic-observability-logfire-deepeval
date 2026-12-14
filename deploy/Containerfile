@@ -1,0 +1,20 @@
+# Production non-root container recipe using pinned uv installer
+FROM python:3.11-slim
+
+COPY --from=ghcr.io/astral-sh/uv:0.8.15 /uv /usr/local/bin/uv
+
+WORKDIR /srv/concierge
+
+COPY pyproject.toml obs-deps.txt ./
+RUN uv pip install --system --no-cache -r obs-deps.txt
+
+COPY observable_concierge/ ./observable_concierge/
+COPY concierge_ui.py ./concierge_ui.py
+
+RUN useradd --create-home --shell /bin/false concierge_runner
+USER concierge_runner
+
+EXPOSE 8501
+
+ENTRYPOINT ["streamlit", "run", "concierge_ui.py"]
+CMD ["--server.port=8501", "--server.address=0.0.0.0", "--server.headless=true"]

@@ -1,0 +1,102 @@
+# Namespace + Elasticsearch + Kibana analytics tier for centralized agent trace inspection
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: observability
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: telemetry-es-store
+  namespace: observability
+spec:
+  serviceName: telemetry-es-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      tier: log-storage
+  template:
+    metadata:
+      labels:
+        tier: log-storage
+    spec:
+      containers:
+        - name: elasticsearch-node
+          image: docker.elastic.co/elasticsearch/elasticsearch:8.13.4
+          resources:
+            requests:
+              memory: "1Gi"
+              cpu: "250m"
+            limits:
+              memory: "2Gi"
+              cpu: "1000m"
+          env:
+            - name: discovery.type
+              value: single-node
+            - name: ES_JAVA_OPTS
+              value: "-Xms512m -Xmx512m"
+          ports:
+            - name: http-api
+              containerPort: 9200
+            - name: transport
+              containerPort: 9300
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: telemetry-es-service
+  namespace: observability
+spec:
+  selector:
+    tier: log-storage
+  ports:
+    - name: rest
+      port: 9200
+      targetPort: 9200
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: telemetry-kibana-ui
+  namespace: observability
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      tier: log-visualization
+  template:
+    metadata:
+      labels:
+        tier: log-visualization
+    spec:
+      containers:
+        - name: kibana-dashboard
+          image: docker.elastic.co/kibana/kibana:8.13.4
+          readinessProbe:
+            httpGet:
+              path: /api/status
+              port: 5601
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          env:
+            - name: ELASTICSEARCH_HOSTS
+              value: "http://telemetry-es-service.observability.svc.cluster.local:9200"
+            - name: SERVER_NAME
+              value: "agentic-telemetry-kibana"
+          ports:
+            - name: web
+              containerPort: 5601
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: telemetry-kibana-service
+  namespace: observability
+spec:
+  type: ClusterIP
+  selector:
+    tier: log-visualization
+  ports:
+    - name: kibana-http
+      port: 5601
+      targetPort: 5601

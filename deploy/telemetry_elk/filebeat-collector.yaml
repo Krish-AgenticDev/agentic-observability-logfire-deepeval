@@ -1,0 +1,52 @@
+# Filebeat DaemonSet shipping node container JSON logs to Logstash
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: filebeat-collector-spec
+  namespace: observability
+data:
+  collector.yml: |
+    filebeat.inputs:
+      - type: container
+        paths:
+          - /var/log/containers/*concierge*.log
+    processors:
+      - add_kubernetes_metadata:
+          in_cluster: true
+    output.logstash:
+      hosts: ["telemetry-logstash-service.observability.svc.cluster.local:5044"]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: telemetry-filebeat-agent
+  namespace: observability
+spec:
+  selector:
+    matchLabels:
+      tier: log-collector
+  template:
+    metadata:
+      labels:
+        tier: log-collector
+    spec:
+      hostNetwork: true
+      containers:
+        - name: filebeat-daemon
+          image: docker.elastic.co/beats/filebeat:8.13.4
+          args: ["-c", "/etc/collector.yml", "-e"]
+          volumeMounts:
+            - name: collector-cfg
+              mountPath: /etc/collector.yml
+              readOnly: true
+              subPath: collector.yml
+            - name: node-logs
+              mountPath: /var/log
+              readOnly: true
+      volumes:
+        - name: collector-cfg
+          configMap:
+            name: filebeat-collector-spec
+        - name: node-logs
+          hostPath:
+            path: /var/log

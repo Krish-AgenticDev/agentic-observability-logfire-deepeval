@@ -1,0 +1,72 @@
+# Logstash Beats-to-Elasticsearch ingestion transform for agent traces
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: logstash-ingest-spec
+  namespace: observability
+data:
+  agent_traces.conf: |
+    input {
+      beats {
+        port => 5044
+      }
+    }
+    filter {
+      mutate {
+        add_field => { "telemetry_source" => "observable_concierge" }
+      }
+    }
+    output {
+      elasticsearch {
+        hosts => ["http://telemetry-es-service.observability.svc.cluster.local:9200"]
+        index => "concierge-agent-events-%{+YYYY.MM.dd}"
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: telemetry-logstash-router
+  namespace: observability
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      tier: log-transform
+  template:
+    metadata:
+      labels:
+        tier: log-transform
+    spec:
+      containers:
+        - name: logstash-worker
+          image: docker.elastic.co/logstash/logstash:8.13.4
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "200m"
+          ports:
+            - name: beats-in
+              containerPort: 5044
+          volumeMounts:
+            - name: transform-conf
+              mountPath: /usr/share/logstash/pipeline/agent_traces.conf
+              subPath: agent_traces.conf
+              readOnly: true
+      volumes:
+        - name: transform-conf
+          configMap:
+            name: logstash-ingest-spec
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: telemetry-logstash-service
+  namespace: observability
+spec:
+  selector:
+    tier: log-transform
+  ports:
+    - name: beats
+      port: 5044
+      targetPort: 5044
